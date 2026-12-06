@@ -205,8 +205,6 @@ def scan(request: ScanRequest):
         ids = [cat_id]
     guaranteed = bool(getattr(banner, "_godfat_guaranteed", False)) if request.guaranteed_11 is None else request.guaranteed_11
     with JOBS_LOCK:
-        if any(job["status"] in ("queued", "running") for job in JOBS.values()):
-            raise HTTPException(status_code=429, detail="Another scan is already running. Please wait for it to finish.")
         job_id = uuid.uuid4().hex
         JOBS[job_id] = {"status": "queued", "scanned": 0, "total": request.number_of_seeds,
                         "elapsed_seconds": 0, "seeds_per_second": 0, "queued_at": time.time()}

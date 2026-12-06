@@ -209,9 +209,22 @@ def scan(request: ScanRequest):
             raise HTTPException(status_code=429, detail="Another scan is already running. Please wait for it to finish.")
         job_id = uuid.uuid4().hex
         JOBS[job_id] = {"status": "queued", "scanned": 0, "total": request.number_of_seeds,
-                        "elapsed_seconds": 0, "seeds_per_second": 0}
+                        "elapsed_seconds": 0, "seeds_per_second": 0, "queued_at": time.time()}
     JOB_EXECUTOR.submit(run_scan_job, job_id, request, banner, ids, guaranteed)
-    return {"job_id": job_id, "status": "queued"}
+    return {"job_id": job_id, "status": "queued", "queue_position": get_queue_position(job_id)}
+
+
+def get_queue_position(job_id):
+    """Return a 1-based position among waiting scans; running jobs are position 0."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job or job["status"] != "queued":
+            return 0 if job and job["status"] == "running" else None
+        waiting = sorted(
+            (item_id for item_id, item in JOBS.items() if item["status"] == "queued"),
+            key=lambda item_id: JOBS[item_id].get("queued_at", 0),
+        )
+        return waiting.index(job_id) + 1
 
 
 @app.get("/api/scan/{job_id}")
@@ -220,7 +233,17 @@ def scan_status(job_id: str):
         job = JOBS.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Scan job not found. It may have expired after a server restart.")
-        response = {key: value for key, value in job.items() if key != "started_at"}
+        response = {key: value for key, value in job.items() if key not in ("started_at", "queued_at")}
+        if job["status"] == "queued":
+            waiting = sorted(
+                (item_id for item_id, item in JOBS.items() if item["status"] == "queued"),
+                key=lambda item_id: JOBS[item_id].get("queued_at", 0),
+            )
+            response["queue_position"] = waiting.index(job_id) + 1
+        elif job["status"] == "running":
+            response["queue_position"] = 0
+        else:
+            response["queue_position"] = None
     return response
 
 if STATIC.is_dir():

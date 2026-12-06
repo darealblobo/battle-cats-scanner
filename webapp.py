@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 import threading
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -21,9 +23,12 @@ from core.cat_database import CATS
 from core.scanner import SeedScanner
 
 app = FastAPI(title="BC Seed Scanner", version="1.0.0")
-MAX_SEEDS = 100_000
+MAX_SEEDS = 0x100000000
 MAX_ROLLS = 200
 SCAN_LOCK = threading.Lock()
+JOB_EXECUTOR = ThreadPoolExecutor(max_workers=1)
+JOBS = {}
+JOBS_LOCK = threading.Lock()
 STATIC = ROOT / "static"
 
 
@@ -129,6 +134,45 @@ def search_cats(q: str = "", limit: int = 20):
     return {"cats": [cat_json(cat_id) for cat_id, _ in matches]}
 
 
+def run_scan_job(job_id, request, banner, ids, guaranteed):
+    started = time.perf_counter()
+    with JOBS_LOCK:
+        JOBS[job_id].update(status="running", scanned=0, total=request.number_of_seeds, elapsed_seconds=0, seeds_per_second=0)
+    try:
+        scanner = SeedScanner(pool=banner.pool, rolls=request.rolls, keep_best=request.keep_best,
+                              guaranteed_11=guaranteed, track_switching=request.track_switching,
+                              banner_name=banner.display_name)
+        def update_progress(info):
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                if job and job["status"] == "running":
+                    job.update(info)
+        scanner.scan(start_seed=request.start_seed, number_of_seeds=request.number_of_seeds,
+                     ids=ids, within_rolls=request.within_rolls, min_ubers=request.min_ubers,
+                     min_best11=request.min_best11, retain_all_results=False,
+                     progress_callback=update_progress)
+        has_filters = any(value is not None for value in (ids, request.min_ubers, request.min_best11))
+        if has_filters:
+            chosen = sorted(scanner.all_results, key=lambda item: item.score(), reverse=True)[:request.keep_best]
+        else:
+            chosen = [item[2] for item in sorted(scanner.best, key=lambda item: item[0], reverse=True)]
+        elapsed = time.perf_counter() - started
+        payload = {"banner": banner.display_name, "start_seed": request.start_seed,
+                   "number_of_seeds": request.number_of_seeds, "rolls": request.rolls,
+                   "guaranteed_11": guaranteed, "track_switching": request.track_switching,
+                   "elapsed_seconds": round(elapsed, 3), "results": [result_json(item) for item in chosen],
+                   "matching_count": len(scanner.all_results) if has_filters else None}
+        with JOBS_LOCK:
+            JOBS[job_id].update(status="completed", scanned=request.number_of_seeds,
+                                total=request.number_of_seeds, elapsed_seconds=elapsed,
+                                seeds_per_second=request.number_of_seeds / elapsed if elapsed else 0,
+                                result=payload)
+    except Exception as exc:
+        with JOBS_LOCK:
+            JOBS[job_id].update(status="failed", error=f"Scan failed: {exc}",
+                                elapsed_seconds=time.perf_counter() - started)
+
+
 @app.post("/api/scan")
 def scan(request: ScanRequest):
     if request.number_of_seeds + request.start_seed > 0x100000000:
@@ -139,12 +183,10 @@ def scan(request: ScanRequest):
         raise HTTPException(status_code=422, detail="Minimum Uber count cannot exceed rolls per seed.")
     if request.min_best11 is not None and request.min_best11 > min(11, request.rolls):
         raise HTTPException(status_code=422, detail="Best 11-roll minimum is too high for this roll count.")
-
     available = get_banners()
     if request.banner_index >= len(available):
         raise HTTPException(status_code=404, detail="That banner is no longer available.")
     banner = available[request.banner_index]
-
     ids = None
     if request.cat_query and request.cat_query.strip():
         query = request.cat_query.strip()
@@ -157,64 +199,29 @@ def scan(request: ScanRequest):
             if not matches:
                 raise HTTPException(status_code=404, detail=f'No cat matched "{query}".')
             cat_id = matches[0][0]
-        available_ids = {
-            value
-            for rarity in (2, 3, 4, 5)
-            for value in banner.pool.get_slots(rarity)
-        }
+        available_ids = {value for rarity in (2, 3, 4, 5) for value in banner.pool.get_slots(rarity)}
         if cat_id not in available_ids:
             raise HTTPException(status_code=422, detail="That cat is not in the selected banner pool.")
         ids = [cat_id]
+    guaranteed = bool(getattr(banner, "_godfat_guaranteed", False)) if request.guaranteed_11 is None else request.guaranteed_11
+    with JOBS_LOCK:
+        if any(job["status"] in ("queued", "running") for job in JOBS.values()):
+            raise HTTPException(status_code=429, detail="Another scan is already running. Please wait for it to finish.")
+        job_id = uuid.uuid4().hex
+        JOBS[job_id] = {"status": "queued", "scanned": 0, "total": request.number_of_seeds,
+                        "elapsed_seconds": 0, "seeds_per_second": 0}
+    JOB_EXECUTOR.submit(run_scan_job, job_id, request, banner, ids, guaranteed)
+    return {"job_id": job_id, "status": "queued"}
 
-    guaranteed = (
-        bool(getattr(banner, "_godfat_guaranteed", False))
-        if request.guaranteed_11 is None else request.guaranteed_11
-    )
-    scanner = SeedScanner(
-        pool=banner.pool,
-        rolls=request.rolls,
-        keep_best=request.keep_best,
-        guaranteed_11=guaranteed,
-        track_switching=request.track_switching,
-        banner_name=banner.display_name,
-    )
 
-    started = time.perf_counter()
-    if not SCAN_LOCK.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="Another scan is running. Please wait a moment and try again.")
-    try:
-        scanner.scan(
-            start_seed=request.start_seed,
-            number_of_seeds=request.number_of_seeds,
-            ids=ids,
-            within_rolls=request.within_rolls,
-            min_ubers=request.min_ubers,
-            min_best11=request.min_best11,
-            retain_all_results=False,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Scan failed: {exc}") from exc
-    finally:
-        SCAN_LOCK.release()
-
-    has_filters = any(value is not None for value in (ids, request.min_ubers, request.min_best11))
-    if has_filters:
-        chosen = sorted(scanner.all_results, key=lambda item: item.score(), reverse=True)[:request.keep_best]
-    else:
-        chosen = [item[2] for item in sorted(scanner.best, key=lambda item: item[0], reverse=True)]
-
-    return {
-        "banner": banner.display_name,
-        "start_seed": request.start_seed,
-        "number_of_seeds": request.number_of_seeds,
-        "rolls": request.rolls,
-        "guaranteed_11": guaranteed,
-        "track_switching": request.track_switching,
-        "elapsed_seconds": round(time.perf_counter() - started, 3),
-        "results": [result_json(item) for item in chosen],
-        "matching_count": len(scanner.all_results) if has_filters else None,
-    }
-
+@app.get("/api/scan/{job_id}")
+def scan_status(job_id: str):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Scan job not found. It may have expired after a server restart.")
+        response = {key: value for key, value in job.items() if key != "started_at"}
+    return response
 
 if STATIC.is_dir():
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="website")

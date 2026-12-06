@@ -57,6 +57,33 @@ Seed ranges are limited to the 32-bit seed space, and the number of seeds must r
 
 CSV exports are written to `battle_cats_scanner/scan_results.csv` by default, relative to the project directory.
 
+## Web app
+
+The repository also includes a browser-based interface powered by the same Python scanner engine.
+
+### Run locally
+
+From the repository root:
+
+```bash
+python -m pip install -r requirements.txt
+uvicorn webapp:app --reload
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
+
+The web interface provides current supported Godfat banner selection, seed-range scanning, cat-name/ID filtering, Uber and best-11 thresholds, Track A/B and guaranteed 11-draw controls, expandable roll histories, a cat index, and CSV export. For safety on a small hosted instance, web scans are limited to 100,000 seeds and 200 rolls per seed, and only one scan runs at a time.
+
+### Deploy
+
+A `render.yaml` Blueprint is included. In Render, create a new Blueprint deployment from this repository and accept the service configuration. The service runs:
+
+```bash
+uvicorn webapp:app --host 0.0.0.0 --port $PORT
+```
+
+The root `requirements.txt` contains the web-server dependencies. The CLI's existing `battle_cats_scanner/requirements.txt` remains available for CLI-only installs.
+
 ## Project Layout
 
 ```text
@@ -102,4 +129,4 @@ Godfat banner data is sourced from the [battle-cats-rolls](https://gitlab.com/go
 
 ## Contributing
 
-Bug reports and improvements are welcome. Please include the banner name, seed range, and relevant command-line prompts or output when reporting incorrect scan results.
+Bug reports and improvements are welcome. Please include the banner name, seed range, and relevant command-line prompts or output when reporting incorrect results.

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 import sys
 import threading
+from contextlib import redirect_stdout
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -134,6 +136,38 @@ def search_cats(q: str = "", limit: int = 20):
     return {"cats": [cat_json(cat_id) for cat_id, _ in matches]}
 
 
+class ScanProgressWriter:
+    """Forward the original scanner's terminal progress line into the web job."""
+    pattern = re.compile(r"\\]\\s*[\\d.]+%\\s+([\\d,]+)/([\\d,]+)\\s+([\\d,]+)\\s+seeds/s\\s+ETA\\s+([\\d.]+)s")
+
+    def __init__(self, job_id, started, target):
+        self.job_id = job_id
+        self.started = started
+        self.target = target
+        self.buffer = ""
+
+    def write(self, value):
+        self.target.write(value)
+        self.buffer += value
+        parts = re.split(r"[\\r\\n]", self.buffer)
+        self.buffer = parts.pop()
+        for line in parts:
+            match = self.pattern.search(line)
+            if match:
+                scanned, total, speed, _eta = match.groups()
+                elapsed = time.perf_counter() - self.started
+                with JOBS_LOCK:
+                    job = JOBS.get(self.job_id)
+                    if job and job.get("status") == "running":
+                        job.update(scanned=int(scanned.replace(",", "")),
+                                   total=int(total.replace(",", "")),
+                                   elapsed_seconds=elapsed,
+                                   seeds_per_second=int(speed.replace(",", "")))
+
+    def flush(self):
+        self.target.flush()
+
+
 def run_scan_job(job_id, request, banner, ids, guaranteed):
     started = time.perf_counter()
     with JOBS_LOCK:
@@ -142,9 +176,11 @@ def run_scan_job(job_id, request, banner, ids, guaranteed):
         scanner = SeedScanner(pool=banner.pool, rolls=request.rolls, keep_best=request.keep_best,
                               guaranteed_11=guaranteed, track_switching=request.track_switching,
                               banner_name=banner.display_name)
-        scanner.scan(start_seed=request.start_seed, number_of_seeds=request.number_of_seeds,
-                     ids=ids, within_rolls=request.within_rolls, min_ubers=request.min_ubers,
-                     min_best11=request.min_best11, retain_all_results=False)
+        progress_writer = ScanProgressWriter(job_id, started, sys.stdout)
+        with redirect_stdout(progress_writer):
+            scanner.scan(start_seed=request.start_seed, number_of_seeds=request.number_of_seeds,
+                         ids=ids, within_rolls=request.within_rolls, min_ubers=request.min_ubers,
+                         min_best11=request.min_best11, retain_all_results=False)
         has_filters = any(value is not None for value in (ids, request.min_ubers, request.min_best11))
         if has_filters:
             chosen = sorted(scanner.all_results, key=lambda item: item.score(), reverse=True)[:request.keep_best]

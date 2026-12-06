@@ -380,6 +380,7 @@ class SeedScanner:
         min_ubers=None,
         min_best11=None,
         retain_all_results=True,
+        progress_callback=None,
     ):
 
                 if hasattr(sys.stdout, "reconfigure"):
@@ -511,6 +512,14 @@ class SeedScanner:
                                     heapq.heapreplace(self.best, item)
 
                             progress[0] += scanned_count
+                            if progress_callback is not None:
+                                elapsed = time.perf_counter() - start
+                                progress_callback({
+                                    "scanned": progress[0],
+                                    "total": number_of_seeds,
+                                    "elapsed_seconds": elapsed,
+                                    "seeds_per_second": progress[0] / elapsed if elapsed else 0,
+                                })
 
                     self.restore_roll_details()
                 finally:

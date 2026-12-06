@@ -142,15 +142,9 @@ def run_scan_job(job_id, request, banner, ids, guaranteed):
         scanner = SeedScanner(pool=banner.pool, rolls=request.rolls, keep_best=request.keep_best,
                               guaranteed_11=guaranteed, track_switching=request.track_switching,
                               banner_name=banner.display_name)
-        def update_progress(info):
-            with JOBS_LOCK:
-                job = JOBS.get(job_id)
-                if job and job["status"] == "running":
-                    job.update(info)
         scanner.scan(start_seed=request.start_seed, number_of_seeds=request.number_of_seeds,
                      ids=ids, within_rolls=request.within_rolls, min_ubers=request.min_ubers,
-                     min_best11=request.min_best11, retain_all_results=False,
-                     progress_callback=update_progress)
+                     min_best11=request.min_best11, retain_all_results=False)
         has_filters = any(value is not None for value in (ids, request.min_ubers, request.min_best11))
         if has_filters:
             chosen = sorted(scanner.all_results, key=lambda item: item.score(), reverse=True)[:request.keep_best]

@@ -2,7 +2,9 @@
 
 A Python tool for scanning ranges of 32-bit seeds from *The Battle Cats* and finding which gacha rolls occur from those seeds.
 
-The scanner uses the game's 32-bit xorshift RNG behavior, supports banner pools and rarity odds, handles duplicate Rare rerolls and Track A/B switching, and can filter seeds by cat names or IDs, Uber counts, and 11-roll windows. It can also refresh banner data from Godfat and export matching results to CSV.
+The scanner uses the game's 32-bit xorshift RNG behavior, supports banner pools and rarity odds, handles duplicate Rare rerolls and Track A/B switching, and can filter seeds by cat names or IDs, Uber thresholds, and the best 11-roll windows.
+
+A website version of the scanner is available at <https://bc-seed-scanner.onrender.com/>. The website is convenient to use, but downloading and running the scanner locally is significantly faster.
 
 ## Features
 
@@ -59,6 +61,8 @@ CSV exports are written to `battle_cats_scanner/scan_results.csv` by default, re
 
 ## Web app
 
+A hosted website is available at <https://bc-seed-scanner.onrender.com/>. It is convenient for trying the scanner without installing it, but downloading and running the scanner locally is significantly faster.
+
 The repository also includes a browser-based interface powered by the same Python scanner engine.
 
 ### Run locally
@@ -72,7 +76,7 @@ uvicorn webapp:app --reload
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
-The web interface provides current supported Godfat banner selection, seed-range scanning, cat-name/ID filtering, Uber and best-11 thresholds, Track A/B and guaranteed 11-draw controls, expandable roll histories, a cat index, and CSV export. For safety on a small hosted instance, web scans are limited to 100,000 seeds and 200 rolls per seed, and only one scan runs at a time.
+The web interface provides current supported Godfat banner selection, seed-range scanning, cat-name/ID filtering, Uber and best-11 thresholds, Track A/B and guaranteed 11-draw controls, expandable scan results, and CSV export.
 
 ### Deploy
 
@@ -109,7 +113,7 @@ battle_cats_scanner/
 
 ## How Scanning Works
 
-`main.py` creates a `SeedScanner` and passes it the selected banner pool, rolls, guaranteed-11 setting, and optional filters. `SeedScanner` divides large ranges into batches and processes them with up to four worker processes. `TrackPath` walks the two-track RNG sequence, while `GachaPool` and `Gacha` determine rarity and cat slots. Results include Uber and Legend counts, streaks, 11-roll windows, track switches, and complete roll history for retained seeds.
+`main.py` creates a `SeedScanner` and passes it the selected banner pool, rolls, guaranteed-11 setting, and optional filters. `SeedScanner` divides large ranges into batches and processes them with multiprocessing, allowing available CPU cores to speed up scans. Multiprocessing is used by the CLI and by server-side web scans.
 
 ## Tests
 
@@ -125,7 +129,7 @@ The available test names cover RNG behavior, banner loading, CSV/database data, 
 
 ## Data Sources and License
 
-Godfat banner data is sourced from the [battle-cats-rolls](https://gitlab.com/godfat/battle-cats-rolls/) project and is cached in `battle_cats_scanner/data/godfat_bcen.json`. The cached metadata identifies `battle-cats-rolls` as Apache-2.0 licensed, while Battle Cats game data remains the property of PONOS.
+Godfat banner data is sourced from the [battle-cats-rolls](https://gitlab.com/godfat/battle-cats-rolls/) project and is cached in `battle_cats_scanner/data/godfat_bcen.json`. The cached metadata is used for banner discovery and label generation. No unrelated third-party scanner is bundled.
 
 ## Contributing
 

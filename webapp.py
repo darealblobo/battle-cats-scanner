@@ -122,6 +122,9 @@ def banners():
 def search_cats(q: str = "", limit: int = 20):
     if not q.strip():
         return {"cats": []}
+    if q.strip().isdecimal():
+        cat_id = int(q.strip())
+        return {"cats": [cat_json(cat_id)] if cat_id in CATS else []}
     matches = CATS.search(q)[:max(1, min(limit, 50))]
     return {"cats": [cat_json(cat_id) for cat_id, _ in matches]}
 
@@ -154,6 +157,13 @@ def scan(request: ScanRequest):
             if not matches:
                 raise HTTPException(status_code=404, detail=f'No cat matched "{query}".')
             cat_id = matches[0][0]
+        available_ids = {
+            value
+            for rarity in (2, 3, 4, 5)
+            for value in banner.pool.get_slots(rarity)
+        }
+        if cat_id not in available_ids:
+            raise HTTPException(status_code=422, detail="That cat is not in the selected banner pool.")
         ids = [cat_id]
 
     guaranteed = (

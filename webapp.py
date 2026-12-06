@@ -138,7 +138,7 @@ def search_cats(q: str = "", limit: int = 20):
 
 class ScanProgressWriter:
     """Forward the original scanner's terminal progress line into the web job."""
-    pattern = re.compile(r"\\]\\s*[\\d.]+%\\s+([\\d,]+)/([\\d,]+)\\s+([\\d,]+)\\s+seeds/s\\s+ETA\\s+([\\d.]+)s")
+    pattern = re.compile(r"\]\s*[\d.]+%\s+([\d,]+)/([\d,]+)\s+([\d,]+)\s+seeds/s\s+ETA\s+([\d.]+)s")
 
     def __init__(self, job_id, started, target):
         self.job_id = job_id
@@ -149,7 +149,7 @@ class ScanProgressWriter:
     def write(self, value):
         self.target.write(value)
         self.buffer += value
-        parts = re.split(r"[\\r\\n]", self.buffer)
+        parts = re.split(r"[\r\n]", self.buffer)
         self.buffer = parts.pop()
         for line in parts:
             match = self.pattern.search(line)

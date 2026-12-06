@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "banners": {
+    "2245eaa6fd716ab8b165cfb13689a3dbd9f66f384a95aa1044869f34869dbaec": {
+      "name": "極ネコ祭",
+      "rates": [
+        6470,
+        2600,
+        900,
+        30
+      ]
+    }
+  }
+}

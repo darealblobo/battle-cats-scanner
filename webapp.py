@@ -161,6 +161,7 @@ def run_scan_job(job_id, request, banner, ids, guaranteed):
                    "number_of_seeds": request.number_of_seeds, "rolls": request.rolls,
                    "guaranteed_11": guaranteed, "track_switching": request.track_switching,
                    "elapsed_seconds": round(elapsed, 3), "results": [result_json(item) for item in chosen],
+                   "most_ubers": result_json(scanner.summary_results["ubers"][1]),
                    "matching_count": len(scanner.all_results) if has_filters else None}
         with JOBS_LOCK:
             JOBS[job_id].update(status="completed", scanned=request.number_of_seeds,
